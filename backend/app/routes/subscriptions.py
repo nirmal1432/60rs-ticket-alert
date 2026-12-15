@@ -1,114 +1,75 @@
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, HTTPException, Depends
+from pydantic import BaseModel
 
 from backend.app.database import get_connection
+from backend.app.auth import get_current_user
 
 router = APIRouter(prefix="/api/subscriptions", tags=["Subscriptions"])
 
 
 class SubscriptionCreate(BaseModel):
-    mobile_number: str = Field(min_length=10, max_length=20)
     show_id: UUID
 
 
 @router.post("/")
-def create_subscription(data: SubscriptionCreate):
-    try:
-        with get_connection() as connection:
-            with connection.cursor() as cursor:
+def create_subscription(data: SubscriptionCreate, user=Depends(get_current_user)):
+    with get_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT id FROM shows WHERE id = %s",
+                (data.show_id,)
+            )
+            if not cursor.fetchone():
+                raise HTTPException(status_code=404, detail="Show not found")
 
-                cursor.execute(
-                    """
-                    INSERT INTO users (mobile_number)
-                    VALUES (%s)
-                    ON CONFLICT (mobile_number) DO NOTHING
-                    """,
-                    (data.mobile_number,)
-                )
+            cursor.execute(
+                """
+                INSERT INTO user_subscriptions
+                    (user_id, show_id, subscribed_at, is_active)
+                VALUES (%s, %s, NOW(), TRUE)
+                ON CONFLICT (user_id, show_id)
+                DO UPDATE SET subscribed_at = NOW(), is_active = TRUE
+                RETURNING id, user_id, show_id, subscribed_at, is_active
+                """,
+                (user["id"], data.show_id)
+            )
+            row = cursor.fetchone()
 
-                cursor.execute(
-                    "SELECT id FROM users WHERE mobile_number = %s",
-                    (data.mobile_number,)
-                )
-                user = cursor.fetchone()
-
-                cursor.execute(
-                    "SELECT id FROM shows WHERE id = %s",
-                    (data.show_id,)
-                )
-
-                if not cursor.fetchone():
-                    raise HTTPException(
-                        status_code=404,
-                        detail="Show not found"
-                    )
-
-                cursor.execute(
-                    """
-                    INSERT INTO user_subscriptions
-                        (user_id, show_id, subscribed_at, is_active)
-                    VALUES (%s, %s, NOW(), TRUE)
-                    ON CONFLICT (user_id, show_id)
-                    DO UPDATE SET
-                        subscribed_at = NOW(),
-                        is_active = TRUE
-                    RETURNING id, user_id, show_id, subscribed_at, is_active
-                    """,
-                    (user[0], data.show_id)
-                )
-
-                row = cursor.fetchone()
-
-        return {
-            "success": True,
-            "message": "Subscription created successfully",
-            "subscription": {
-                "id": str(row[0]),
-                "user_id": str(row[1]),
-                "show_id": str(row[2]),
-                "subscribed_at": row[3].isoformat(),
-                "is_active": row[4]
-            }
+    return {
+        "success": True,
+        "message": "Subscription created successfully",
+        "subscription": {
+            "id": str(row[0]),
+            "user_id": str(row[1]),
+            "show_id": str(row[2]),
+            "subscribed_at": row[3].isoformat(),
+            "is_active": row[4]
         }
-
-    except HTTPException:
-        raise
-    except Exception as error:
-        raise HTTPException(status_code=500, detail=str(error))
+    }
 
 
 @router.get("/")
-def get_subscriptions(mobile_number: str):
+def get_subscriptions(user=Depends(get_current_user)):
     with get_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
                 SELECT
-                    sub.id,
-                    s.id,
-                    t.name,
-                    m.title,
-                    s.show_date,
-                    s.show_time,
-                    s.ticket_tier,
-                    s.format,
-                    s.current_status,
-                    s.ever_opened,
+                    sub.id, s.id, t.name, m.title,
+                    s.show_date, s.show_time, s.ticket_tier,
+                    s.format, s.current_status, s.ever_opened,
                     sub.subscribed_at
                 FROM user_subscriptions sub
-                JOIN users u ON u.id = sub.user_id
                 JOIN shows s ON s.id = sub.show_id
                 JOIN theatres t ON t.id = s.theatre_id
                 JOIN movies m ON m.id = s.movie_id
-                WHERE u.mobile_number = %s
-                  AND sub.is_active = TRUE
+                WHERE sub.user_id = %s AND sub.is_active = TRUE
                 ORDER BY sub.subscribed_at DESC
                 """,
-                (mobile_number,)
+                (user["id"],)
             )
-
             rows = cursor.fetchall()
 
     return {
@@ -136,33 +97,24 @@ def get_subscriptions(mobile_number: str):
 @router.delete("/{subscription_id}")
 def cancel_subscription(
     subscription_id: UUID,
-    mobile_number: str
+    user=Depends(get_current_user)
 ):
     with get_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                UPDATE user_subscriptions sub
+                UPDATE user_subscriptions
                 SET is_active = FALSE
-                FROM users u
-                WHERE sub.user_id = u.id
-                  AND sub.id = %s
-                  AND u.mobile_number = %s
-                  AND sub.is_active = TRUE
-                RETURNING sub.id
+                WHERE id = %s
+                  AND user_id = %s
+                  AND is_active = TRUE
+                RETURNING id
                 """,
-                (subscription_id, mobile_number)
+                (subscription_id, user["id"])
             )
-
             row = cursor.fetchone()
 
     if not row:
-        raise HTTPException(
-            status_code=404,
-            detail="Active subscription not found"
-        )
+        raise HTTPException(status_code=404, detail="Active subscription not found")
 
-    return {
-        "success": True,
-        "message": "Unsubscribed successfully"
-    }
+    return {"success": True, "message": "Unsubscribed successfully"}

@@ -14,14 +14,29 @@ from backend.app.auth import get_current_user
 
 router = APIRouter(prefix="/api/users", tags=["Users"])
 
+PBKDF2_ITERATIONS = 600000
 
-class OTPRequest(BaseModel):
+
+class RegisterRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=30)
+    password: str = Field(min_length=8, max_length=128)
     mobile_number: str = Field(min_length=10, max_length=20)
+    email: str | None = Field(default=None, max_length=254)
 
 
-class OTPVerify(BaseModel):
-    mobile_number: str = Field(min_length=10, max_length=20)
-    otp: str = Field(min_length=6, max_length=6)
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=30)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class ProfileUpdate(BaseModel):
+    mobile_number: str | None = Field(default=None, min_length=10, max_length=20)
+    email: str | None = Field(default=None, max_length=254)
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=8, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 def normalize_mobile(value):
@@ -31,135 +46,65 @@ def normalize_mobile(value):
     return mobile
 
 
-def otp_digest(mobile, otp):
+def normalize_username(value):
+    username = value.strip().lower()
+    if not re.fullmatch(r"[a-zA-Z0-9_]{3,30}", username):
+        raise HTTPException(
+            status_code=422,
+            detail="Username must contain 3-30 letters, numbers or underscores"
+        )
+    return username
+
+
+def normalize_email(value):
+    if value is None:
+        return None
+    email = value.strip().lower()
+    if not email:
+        return None
+    if len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(status_code=422, detail="Invalid email address")
+    return email
+
+
+def hash_password(password):
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt,
+        PBKDF2_ITERATIONS
+    )
+    return f"pbkdf2_sha256${PBKDF2_ITERATIONS}${salt.hex()}${digest.hex()}"
+
+
+def verify_password(password, stored_hash):
+    try:
+        algorithm, iterations, salt_hex, digest_hex = stored_hash.split("$")
+        if algorithm != "pbkdf2_sha256":
+            return False
+
+        calculated = hashlib.pbkdf2_hmac(
+            "sha256",
+            password.encode("utf-8"),
+            bytes.fromhex(salt_hex),
+            int(iterations)
+        )
+        return hmac.compare_digest(calculated.hex(), digest_hex)
+    except (ValueError, TypeError):
+        return False
+
+
+def create_access_token(user_id, username):
     secret = os.getenv("JWT_SECRET")
     if not secret:
         raise HTTPException(status_code=500, detail="JWT configuration missing")
 
-    message = f"{mobile}:{otp}".encode()
-    return hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
-
-
-@router.post("/otp/request")
-def request_otp(data: OTPRequest):
-    mobile = normalize_mobile(data.mobile_number)
-    otp = f"{secrets.randbelow(1000000):06d}"
-
-    with get_connection() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT COUNT(*)
-                FROM login_otps
-                WHERE mobile_number = %s
-                  AND created_at > NOW() - INTERVAL '10 minutes'
-                """,
-                (mobile,)
-            )
-            request_count = cursor.fetchone()[0]
-
-            if request_count >= 3:
-                raise HTTPException(
-                    status_code=429,
-                    detail="Too many OTP requests. Try again later."
-                )
-
-            cursor.execute(
-                """
-                INSERT INTO login_otps
-                    (mobile_number, otp_hash, expires_at)
-                VALUES (%s, %s, NOW() + INTERVAL '5 minutes')
-                """,
-                (mobile, otp_digest(mobile, otp))
-            )
-
-    response = {
-        "success": True,
-        "message": "OTP generated. It expires in 5 minutes."
-    }
-
-    if os.getenv("APP_ENV", "development") == "development":
-        response["development_otp"] = otp
-
-    return response
-
-
-@router.post("/otp/verify")
-def verify_otp(data: OTPVerify):
-    mobile = normalize_mobile(data.mobile_number)
-
-    with get_connection() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT id, otp_hash, expires_at, attempts
-                FROM login_otps
-                WHERE mobile_number = %s
-                  AND verified_at IS NULL
-                ORDER BY created_at DESC
-                LIMIT 1
-                FOR UPDATE
-                """,
-                (mobile,)
-            )
-            otp_row = cursor.fetchone()
-
-            if not otp_row:
-                raise HTTPException(
-                    status_code=400,
-                    detail="OTP not found. Request a new OTP."
-                )
-
-            otp_id, stored_hash, expires_at, attempts = otp_row
-
-            if attempts >= 5:
-                raise HTTPException(
-                    status_code=429,
-                    detail="Maximum OTP attempts exceeded. Request a new OTP."
-                )
-
-            if expires_at <= datetime.now(timezone.utc):
-                raise HTTPException(
-                    status_code=400,
-                    detail="OTP expired. Request a new OTP."
-                )
-
-            submitted_hash = otp_digest(mobile, data.otp)
-
-            if not hmac.compare_digest(stored_hash, submitted_hash):
-                cursor.execute(
-                    "UPDATE login_otps SET attempts = attempts + 1 WHERE id = %s",
-                    (otp_id,)
-                )
-                raise HTTPException(status_code=400, detail="Incorrect OTP")
-
-            cursor.execute(
-                "UPDATE login_otps SET verified_at = NOW() WHERE id = %s",
-                (otp_id,)
-            )
-
-            cursor.execute(
-                """
-                INSERT INTO users (mobile_number)
-                VALUES (%s)
-                ON CONFLICT (mobile_number)
-                DO UPDATE SET mobile_number = EXCLUDED.mobile_number
-                RETURNING id, mobile_number, is_active
-                """,
-                (mobile,)
-            )
-            user = cursor.fetchone()
-
-    if not user[2]:
-        raise HTTPException(status_code=403, detail="User account is inactive")
-
-    secret = os.getenv("JWT_SECRET")
     now = datetime.now(timezone.utc)
-
-    access_token = jwt.encode(
+    return jwt.encode(
         {
-            "sub": str(user[0]),
-            "mobile_number": user[1],
+            "sub": str(user_id),
+            "username": username,
             "iat": now,
             "exp": now + timedelta(days=7)
         },
@@ -167,21 +112,163 @@ def verify_otp(data: OTPVerify):
         algorithm="HS256"
     )
 
+
+def user_response(row):
+    return {
+        "id": str(row[0]),
+        "username": row[1],
+        "mobile_number": row[2],
+        "email": row[3],
+        "role": row[4]
+    }
+
+
+@router.post("/register")
+def register(data: RegisterRequest):
+    username = normalize_username(data.username)
+    mobile = normalize_mobile(data.mobile_number)
+    email = normalize_email(data.email)
+    password_hash = hash_password(data.password)
+
+    try:
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO users
+                        (username, password_hash, mobile_number, email, role)
+                    VALUES (%s, %s, %s, %s, 'customer')
+                    RETURNING id, username, mobile_number, email, role
+                    """,
+                    (username, password_hash, mobile, email)
+                )
+                row = cursor.fetchone()
+
+    except Exception as error:
+        from psycopg.errors import UniqueViolation
+        if isinstance(error, UniqueViolation):
+            raise HTTPException(
+                status_code=409,
+                detail="Username or mobile number or email already registered"
+            )
+        raise
+
+    token = create_access_token(row[0], row[1])
+    return {
+        "success": True,
+        "message": "Registration successful",
+        "access_token": token,
+        "token_type": "bearer",
+        "user": user_response(row)
+    }
+
+
+@router.post("/login")
+def login(data: LoginRequest):
+    username = normalize_username(data.username)
+
+    with get_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id, username, mobile_number, email, role,
+                       is_active, password_hash
+                FROM users
+                WHERE LOWER(username) = %s
+                """,
+                (username,)
+            )
+            row = cursor.fetchone()
+
+    if (
+        not row
+        or not row[5]
+        or not row[6]
+        or not verify_password(data.password, row[6])
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Incorrect username or password"
+        )
+
+    token = create_access_token(row[0], row[1])
     return {
         "success": True,
         "message": "Login successful",
-        "access_token": access_token,
+        "access_token": token,
         "token_type": "bearer",
-        "user": {
-            "id": str(user[0]),
-            "mobile_number": user[1]
-        }
+        "user": user_response(row[:5])
     }
 
 
 @router.get("/me")
 def get_me(user=Depends(get_current_user)):
-    return {
-        "success": True,
-        "user": user
-    }
+    return {"success": True, "user": user}
+
+
+@router.patch("/me")
+def update_profile(data: ProfileUpdate, user=Depends(get_current_user)):
+    updates = data.dict(exclude_unset=True)
+
+    if not updates:
+        raise HTTPException(status_code=400, detail="No profile changes provided")
+
+    mobile = (
+        normalize_mobile(updates["mobile_number"])
+        if "mobile_number" in updates and updates["mobile_number"] is not None
+        else None
+    )
+    email = normalize_email(updates["email"]) if "email" in updates else None
+
+    try:
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE users
+                    SET mobile_number = COALESCE(%s, mobile_number),
+                        email = CASE WHEN %s THEN %s ELSE email END
+                    WHERE id = %s
+                    RETURNING id, username, mobile_number, email, role
+                    """,
+                    (mobile, "email" in updates, email, user["id"])
+                )
+                row = cursor.fetchone()
+
+    except Exception as error:
+        from psycopg.errors import UniqueViolation
+        if isinstance(error, UniqueViolation):
+            raise HTTPException(
+                status_code=409,
+                detail="Mobile number or email already in use"
+            )
+        raise
+
+    return {"success": True, "user": user_response(row)}
+
+
+@router.post("/change-password")
+def change_password(data: PasswordChange, user=Depends(get_current_user)):
+    with get_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT password_hash FROM users WHERE id = %s",
+                (user["id"],)
+            )
+            row = cursor.fetchone()
+
+            if not row or not row[0] or not verify_password(data.current_password, row[0]):
+                raise HTTPException(status_code=400, detail="Current password is incorrect")
+
+            if data.current_password == data.new_password:
+                raise HTTPException(
+                    status_code=422,
+                    detail="New password must be different"
+                )
+
+            cursor.execute(
+                "UPDATE users SET password_hash = %s WHERE id = %s",
+                (hash_password(data.new_password), user["id"])
+            )
+
+    return {"success": True, "message": "Password changed successfully"}

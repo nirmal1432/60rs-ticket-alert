@@ -1,7 +1,6 @@
 import os
 import jwt
 
-from datetime import datetime, timedelta, timezone
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -29,7 +28,6 @@ def get_current_user(
         user_id = payload.get("sub")
         if not user_id:
             raise HTTPException(status_code=401, detail="Invalid token")
-
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
@@ -37,7 +35,7 @@ def get_current_user(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                SELECT id, mobile_number, is_active, role
+                SELECT id, username, mobile_number, email, is_active, role
                 FROM users
                 WHERE id = %s
                 """,
@@ -45,21 +43,19 @@ def get_current_user(
             )
             row = cursor.fetchone()
 
-    if not row or not row[2]:
+    if not row or not row[4]:
         raise HTTPException(status_code=401, detail="User not found or inactive")
 
     return {
         "id": str(row[0]),
-        "mobile_number": row[1],
-        "role": row[3]
+        "username": row[1],
+        "mobile_number": row[2],
+        "email": row[3],
+        "role": row[5]
     }
 
 
 def require_admin(user=Depends(get_current_user)):
     if user.get("role") != "admin":
-        raise HTTPException(
-            status_code=403,
-            detail="Admin access required"
-        )
-
+        raise HTTPException(status_code=403, detail="Admin access required")
     return user
