@@ -123,13 +123,13 @@ def update_show_status(connection, show_id: UUID, new_status: str):
 
             notification_count = 0
 
-            # Notify ONLY on SOLD_OUT -> AVAILABLE.
-            reopened = (
-                old_status == "SOLD_OUT"
+            # Notify on first opening and reopening.
+            should_notify = (
+                old_status in {"NOT_OPENED", "SOLD_OUT"}
                 and new_status == "AVAILABLE"
             )
 
-            if reopened:
+            if should_notify:
 
                 cursor.execute(
                     """
