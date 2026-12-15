@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "112092335081",
+    "project_id": "rs-ticket-alert",
+    "storage_bucket": "rs-ticket-alert.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:112092335081:android:5986d1a58612de1cef5978",
+        "android_client_info": {
+          "package_name": "com.sixtyrs.ticket_alert"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBlX5OQtokb8haWtst0yBvAaYmdBV05Ld4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

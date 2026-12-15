@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+psycopg[binary]
+python-dotenv
+pydantic
+firebase-admin==7.8.0
+PyJWT>=2.10,<3
+playwright==1.66.0

@@ -1,0 +1,49 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+secrets/
+**/firebase-service-account.json
+*.pem
+*.key
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.log
+
+# Flutter / Dart
+mobile_app/.dart_tool/
+mobile_app/build/
+mobile_app/.flutter-plugins
+mobile_app/.flutter-plugins-dependencies
+mobile_app/android/.gradle/
+mobile_app/ios/Flutter/Generated.xcconfig
+
+# Backups and database dumps
+backups/
+*_backup*/
+backup_*/
+*.backup
+*.backup_*
+*.before_*
+*.dump
+*.sql.bak
+
+# Temporary files
+*.tmp
+*.swp
+.DS_Store
+
+# Local database backup
+theatres_backup.sql
+
+# Local IDE files
+*.iml
+
+# Flutter local backups
+*.device_backup
+*.fcm_backup

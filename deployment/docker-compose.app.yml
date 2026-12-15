@@ -1,0 +1,46 @@
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile.api
+    restart: unless-stopped
+    init: true
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+      FIREBASE_CREDENTIALS_PATH: /run/secrets/firebase-service-account.json
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ../secrets/firebase-service-account.json:/run/secrets/firebase-service-account.json:ro
+    ports:
+      - "8000:8000"
+
+  scanner:
+    build:
+      context: ..
+      dockerfile: Dockerfile.scanner
+    restart: unless-stopped
+    init: true
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
+      HEADLESS: "true"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+  notification-worker:
+    build:
+      context: ..
+      dockerfile: Dockerfile.api
+    command: ["python", "-m", "backend.app.notification_worker"]
+    restart: unless-stopped
+    init: true
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
+      FIREBASE_CREDENTIALS_PATH: /run/secrets/firebase-service-account.json
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      NOTIFICATION_WORKER_INTERVAL: ${NOTIFICATION_WORKER_INTERVAL:-5}
+      NOTIFICATION_BATCH_SIZE: ${NOTIFICATION_BATCH_SIZE:-50}
+    volumes:
+      - ../secrets/firebase-service-account.json:/run/secrets/firebase-service-account.json:ro
