@@ -1,0 +1,75 @@
+name: BookMyShow Scanner
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bms-scanner
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+      FIREBASE_CREDENTIALS_PATH: ${{ github.workspace }}/secrets/firebase-service-account.json
+      HEADLESS: "true"
+      PYTHONUNBUFFERED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Install Playwright Chromium
+        run: |
+          python -m playwright install --with-deps chromium
+
+      - name: Prepare Firebase credentials
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          raw = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON", "")
+          if not raw:
+              raise SystemExit("Firebase GitHub Secret is missing.")
+
+          data = json.loads(raw)
+
+          if data.get("type") != "service_account":
+              raise SystemExit("Invalid Firebase service account JSON.")
+
+          path = Path(os.environ["FIREBASE_CREDENTIALS_PATH"])
+          path.parent.mkdir(parents=True, exist_ok=True)
+          path.write_text(raw)
+          path.chmod(0o600)
+
+          print("Firebase credentials prepared.")
+          PY
+
+      - name: Run one complete scanner cycle
+        run: |
+          python -m scanner.bms_scanner --headless --once
+
+      - name: Dispatch pending notifications
+        run: |
+          python -c "from backend.app.notification_dispatcher import dispatch_pending_notifications; print(dispatch_pending_notifications(batch_size=50))"

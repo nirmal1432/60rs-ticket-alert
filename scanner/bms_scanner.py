@@ -79,6 +79,11 @@ def parse_arguments():
         default=env_headless_default,
         help="Run browser in headless background mode (default: --no-headless)."
     )
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="Run one complete scan cycle and exit."
+    )
     return parser.parse_args()
 
 
@@ -847,6 +852,11 @@ async def main():
                         )
 
                 print(f"=================== 🏁 COMPLETED CYCLE #{cycle} ===================")
+
+                if args.once:
+                    print("One-time scan completed. Exiting.")
+                    break
+
                 print(f"Cycle completed. Waiting {CYCLE_INTERVAL_SECONDS} seconds before the next sweep...")
                 cycle += 1
                 await asyncio.sleep(CYCLE_INTERVAL_SECONDS)
