@@ -1,5 +1,7 @@
 name: BookMyShow Scanner
 
+# Schedule registration refresh; scanner settings remain unchanged.
+
 on:
   workflow_dispatch:
   schedule:
