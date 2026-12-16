@@ -1,6 +1,8 @@
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+import logging
 
+logger = logging.getLogger(__name__)
 from backend.app.database import get_connection
 from backend.app.routes.admin import notifications as admin_notifications
 from backend.app.routes.admin import dashboard as admin_dashboard
@@ -47,12 +49,16 @@ def health():
             with connection.cursor() as cursor:
                 cursor.execute("SELECT 1")
                 cursor.fetchone()
+                cursor.execute("SELECT current_user")
+                role = cursor.fetchone()[0] 
+                logger.info("Backend database role: %s", role)
 
         return {
             "success": True,
             "api": "running",
             "database": "connected"
         }
+
 
     except Exception:
         return JSONResponse(
@@ -63,7 +69,6 @@ def health():
                 "database": "disconnected"
             }
         )
-
 app.include_router(devices.router)
 
 app.include_router(admin_notifications.router)
