@@ -40,7 +40,24 @@ jobs:
       - name: Install Playwright Chromium
         run: |
           python -m playwright install --with-deps chromium
+      - name: Verify database connection identity
+        run: |
+          python - <<'PY'
+          import os
+          import psycopg
 
+          with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+              with conn.cursor() as cur:
+                  cur.execute("""
+                      SELECT current_user, current_database(),
+                             inet_server_port();
+                  """)
+                  role, database, port = cur.fetchone()
+
+          print("GitHub Actions database role:", role)
+          print("GitHub Actions database:", database)
+          print("GitHub Actions database port:", port)
+          PY
       - name: Prepare Firebase credentials
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
