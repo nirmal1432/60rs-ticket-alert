@@ -93,3 +93,9 @@ jobs:
       - name: Dispatch pending notifications
         run: |
           python -c "from backend.app.notification_dispatcher import dispatch_pending_notifications; print(dispatch_pending_notifications(batch_size=50))"
+
+      - name: Cleanup Firebase credentials
+        if: always()
+        run: |
+          rm -f "$FIREBASE_CREDENTIALS_PATH"
+          rmdir "$(dirname "$FIREBASE_CREDENTIALS_PATH")" 2>/dev/null || true
