@@ -92,7 +92,7 @@ jobs:
 
       - name: Run one complete scanner cycle
         run: |
-          python -m scanner.bms_scanner --headless --once
+          python3 -m scanner.bms_scanner --headless --once
 
       - name: Dispatch pending notifications
         run: |
