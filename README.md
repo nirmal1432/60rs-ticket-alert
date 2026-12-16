@@ -19,6 +19,18 @@
 
 **APK availability:** An installable APK must be attached to a GitHub Release before users can download and install the app from the releases page. If no APK asset is shown there yet, a release build still needs to be created and uploaded.
 
+## Create an installable APK release
+
+A maintainer can create a downloadable APK from GitHub:
+
+1. Open the repository's **Actions** tab.
+2. Select **Build and Publish Android APK**.
+3. Click **Run workflow**, keep the default tag `v1.0.0` (or enter a new tag such as `v1.0.1`), then run it.
+4. Wait for the workflow to finish successfully.
+5. Open **Releases** and download `app-release.apk`.
+
+The workflow builds the Android app with the hosted API URL configured, then attaches the APK to a GitHub Release. Do not reuse a release tag that already exists.
+
 ## Build from source
 
 This project uses Flutter.
