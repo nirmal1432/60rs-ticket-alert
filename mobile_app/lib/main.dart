@@ -251,119 +251,63 @@ class _AppGateState extends State<AppGate> {
   }
 }
 
-// OTP Login
+// Username and password login / registration
 class LoginPage extends StatefulWidget {
   final VoidCallback onLogin;
-
   const LoginPage({super.key, required this.onLogin});
-
   @override
   State<LoginPage> createState() => _LoginPageState();
 }
-
 class _LoginPageState extends State<LoginPage> {
+  final usernameController = TextEditingController();
+  final passwordController = TextEditingController();
   final mobileController = TextEditingController();
-  final otpController = TextEditingController();
-
-  bool otpSent = false;
-  bool loading = false;
-  String? developmentOtp;
+  final emailController = TextEditingController();
+  bool isRegistering = false, loading = false, obscurePassword = true;
   String? error;
 
   @override
   void dispose() {
-    mobileController.dispose();
-    otpController.dispose();
-    super.dispose();
+    usernameController.dispose(); passwordController.dispose();
+    mobileController.dispose(); emailController.dispose(); super.dispose();
   }
 
-  Future<void> requestOtp() async {
+  Future<void> submit() async {
+    final username = usernameController.text.trim();
+    final password = passwordController.text;
     final mobile = mobileController.text.trim();
+    final email = emailController.text.trim();
+    if (username.length < 3) { setState(() => error = 'Username must be at least 3 characters'); return; }
+    if (password.length < 8) { setState(() => error = 'Password must be at least 8 characters'); return; }
+    if (isRegistering && mobile.length < 10) { setState(() => error = 'Enter a valid mobile number'); return; }
 
-    if (mobile.isEmpty) {
-      setState(() => error = 'Enter your mobile number');
-      return;
-    }
-
-    setState(() {
-      loading = true;
-      error = null;
-    });
-
+    setState(() { loading = true; error = null; });
     try {
-      final response = await http
-          .post(
-            Uri.parse('$apiUrl/api/users/otp/request'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'mobile_number': mobile}),
-          )
-          .timeout(const Duration(seconds: 15));
-
-      final data = jsonDecode(response.body);
-
-      if (response.statusCode == 200 && data['success'] == true) {
-        setState(() {
-          otpSent = true;
-          developmentOtp = data['development_otp']?.toString();
-        });
-      } else {
-        setState(() {
-          error =
-              data['detail']?.toString() ??
-              data['message']?.toString() ??
-              'OTP request failed';
-        });
+      final endpoint = isRegistering ? '/api/users/register' : '/api/users/login';
+      final payload = <String, dynamic>{'username': username, 'password': password};
+      if (isRegistering) {
+        payload['mobile_number'] = mobile;
+        if (email.isNotEmpty) payload['email'] = email;
       }
-    } catch (_) {
-      setState(() => error = 'Cannot connect to server. Check Wi-Fi.');
-    } finally {
-      if (mounted) setState(() => loading = false);
-    }
-  }
-
-  Future<void> verifyOtp() async {
-    final mobile = mobileController.text.trim();
-    final otp = otpController.text.trim();
-
-    if (otp.length != 6) {
-      setState(() => error = 'Enter the 6-digit OTP');
-      return;
-    }
-
-    setState(() {
-      loading = true;
-      error = null;
-    });
-
-    try {
-      final response = await http
-          .post(
-            Uri.parse('$apiUrl/api/users/otp/verify'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'mobile_number': mobile, 'otp': otp}),
-          )
-          .timeout(const Duration(seconds: 15));
-
+      final response = await http.post(
+        Uri.parse('$apiUrl$endpoint'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      ).timeout(const Duration(seconds: 20));
       final data = jsonDecode(response.body);
-      final token = data['access_token']?.toString();
-
-      if (response.statusCode == 200 && token != null) {
+      final token = data is Map ? data['access_token']?.toString() : null;
+      if (response.statusCode >= 200 && response.statusCode < 300 && token != null && token.isNotEmpty) {
         await storage.write(key: 'access_token', value: token);
-
-        // Register this phone for push notifications.
         await registerFcmDevice(token);
-
         if (mounted) widget.onLogin();
       } else {
-        setState(() {
-          error =
-              data['detail']?.toString() ??
-              data['message']?.toString() ??
-              'Invalid OTP';
-        });
+        final message = data is Map
+            ? (data['detail']?.toString() ?? data['message']?.toString() ?? 'Login or registration failed')
+            : 'Login or registration failed';
+        if (mounted) setState(() => error = message);
       }
     } catch (_) {
-      setState(() => error = 'Verification failed. Check connection.');
+      if (mounted) setState(() => error = 'Cannot connect to server. Please try again.');
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -372,155 +316,78 @@ class _LoginPageState extends State<LoginPage> {
   Future<void> registerFcmDevice(String jwt) async {
     try {
       final messaging = FirebaseMessaging.instance;
-
-      final permission = await messaging.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
-      );
-
-      if (permission.authorizationStatus == AuthorizationStatus.denied) {
-        return;
-      }
-
+      final permission = await messaging.requestPermission(alert: true, badge: true, sound: true);
+      if (permission.authorizationStatus == AuthorizationStatus.denied) return;
       final fcmToken = await messaging.getToken();
-
       if (fcmToken == null) return;
-
-      final response = await http
-          .post(
-            Uri.parse('$apiUrl/api/devices/register'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $jwt',
-            },
-            body: jsonEncode({'fcm_token': fcmToken}),
-          )
-          .timeout(const Duration(seconds: 15));
-
-      if (response.statusCode == 200) {
-        await storage.write(key: 'fcm_token', value: fcmToken);
-      }
+      final response = await http.post(
+        Uri.parse('$apiUrl/api/devices/register'),
+        headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer $jwt'},
+        body: jsonEncode({'fcm_token': fcmToken}),
+      ).timeout(const Duration(seconds: 15));
+      if (response.statusCode == 200) await storage.write(key: 'fcm_token', value: fcmToken);
     } catch (_) {
-      // Login remains successful even if FCM registration fails.
+      // Authentication remains successful if notification registration fails.
     }
+  }
+
+  Widget field(TextEditingController controller, String label, IconData icon,
+      {TextInputType keyboardType = TextInputType.text}) {
+    return TextField(
+      controller: controller, enabled: !loading, keyboardType: keyboardType,
+      autocorrect: false,
+      decoration: InputDecoration(labelText: label, prefixIcon: Icon(icon), border: const OutlineInputBorder()),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(25),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 430),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(20),
-                    child: Image.asset(
-                      'assets/images/Budget_Cinema_Logo.png',
-                      width: 105,
-                      height: 105,
-                      fit: BoxFit.cover,
-                    ),
-                  ),
-                  const SizedBox(height: 28),
-                  const Text(
-                    'Budget Cinema',
-                    style: TextStyle(
-                      fontSize: 29,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    otpSent
-                        ? 'Enter your verification OTP'
-                        : 'Sign in to receive ticket availability alerts.',
-                    style: const TextStyle(color: Colors.white70),
-                  ),
-                  const SizedBox(height: 30),
-                  TextField(
-                    controller: mobileController,
-                    enabled: !otpSent && !loading,
-                    keyboardType: TextInputType.phone,
-                    maxLength: 15,
-                    decoration: const InputDecoration(
-                      labelText: 'Mobile number',
-                      prefixIcon: Icon(Icons.phone_android),
-                      counterText: '',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  if (otpSent) ...[
-                    const SizedBox(height: 18),
-                    TextField(
-                      controller: otpController,
-                      keyboardType: TextInputType.number,
-                      maxLength: 6,
-                      decoration: const InputDecoration(
-                        labelText: '6-digit OTP',
-                        prefixIcon: Icon(Icons.lock_outline),
-                        counterText: '',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    if (developmentOtp != null) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        'Development OTP: $developmentOtp',
-                        style: const TextStyle(
-                          color: Colors.deepOrange,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ],
-                  if (error != null) ...[
-                    const SizedBox(height: 12),
-                    Text(error!, style: const TextStyle(color: Colors.red)),
-                  ],
-                  const SizedBox(height: 22),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 52,
-                    child: FilledButton(
-                      onPressed: loading
-                          ? null
-                          : (otpSent ? verifyOtp : requestOtp),
-                      child: loading
-                          ? const CircularProgressIndicator(color: Colors.white)
-                          : Text(otpSent ? 'Verify and continue' : 'Get OTP'),
-                    ),
-                  ),
-                  if (otpSent)
-                    TextButton(
-                      onPressed: loading
-                          ? null
-                          : () {
-                              setState(() {
-                                otpSent = false;
-                                developmentOtp = null;
-                                error = null;
-                                otpController.clear();
-                              });
-                            },
-                      child: const Text('Change mobile number'),
-                    ),
-                ],
-              ),
-            ),
-          ),
+      body: SafeArea(child: Center(child: SingleChildScrollView(
+        padding: const EdgeInsets.all(25),
+        child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 430),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            ClipRRect(borderRadius: BorderRadius.circular(20),
+              child: Image.asset('assets/images/Budget_Cinema_Logo.png', width: 105, height: 105, fit: BoxFit.cover)),
+            const SizedBox(height: 28),
+            const Text('Budget Cinema', style: TextStyle(fontSize: 29, fontWeight: FontWeight.w800, color: Colors.white)),
+            const SizedBox(height: 8),
+            Text(isRegistering ? 'Create an account to receive ticket alerts.' : 'Sign in with your username and password.',
+              style: const TextStyle(color: Colors.white70)),
+            const SizedBox(height: 28),
+            field(usernameController, 'Username', Icons.person_outline),
+            const SizedBox(height: 16),
+            TextField(controller: passwordController, enabled: !loading, obscureText: obscurePassword,
+              decoration: InputDecoration(labelText: 'Password', prefixIcon: const Icon(Icons.lock_outline),
+                suffixIcon: IconButton(onPressed: () => setState(() => obscurePassword = !obscurePassword),
+                  icon: Icon(obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined)),
+                border: const OutlineInputBorder())),
+            if (isRegistering) ...[
+              const SizedBox(height: 16),
+              field(mobileController, 'Mobile number', Icons.phone_android, keyboardType: TextInputType.phone),
+              const SizedBox(height: 16),
+              field(emailController, 'Email (optional)', Icons.email_outlined, keyboardType: TextInputType.emailAddress),
+            ],
+            if (error != null) ...[const SizedBox(height: 14), Text(error!, style: const TextStyle(color: Colors.red))],
+            const SizedBox(height: 22),
+            SizedBox(width: double.infinity, height: 52,
+              child: FilledButton(onPressed: loading ? null : submit,
+                child: loading ? const SizedBox(width: 22, height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF171329)))
+                  : Text(isRegistering ? 'Create account' : 'Login'))),
+            const SizedBox(height: 10),
+            Center(child: TextButton(onPressed: loading ? null : () => setState(() {
+              isRegistering = !isRegistering; error = null;
+            }), child: Text(isRegistering ? 'Already have an account? Login' : 'New user? Create an account'))),
+            const SizedBox(height: 8),
+            const Center(child: Text('Password must contain at least 8 characters.',
+              style: TextStyle(color: Colors.white54, fontSize: 12))),
+          ]),
         ),
-      ),
+      ))),
     );
   }
 }
-
 class HomePage extends StatefulWidget {
   final Future<void> Function() onLogout;
 
