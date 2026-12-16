@@ -51,7 +51,7 @@ def health():
                 cursor.fetchone()
                 cursor.execute("SELECT current_user")
                 role = cursor.fetchone()[0] 
-                logger.info("Backend database role: %s", role)
+                logger.warning("Backend database role: %s", role)
 
         return {
             "success": True,
