@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -14,6 +15,37 @@ const apiUrl = String.fromEnvironment(
   defaultValue: 'http://192.168.1.18:8000',
 );
 const storage = FlutterSecureStorage();
+
+// Retry temporary mobile-network failures and Render cold starts.
+Future<http.Response> requestWithRetry(
+  Future<http.Response> Function() request,
+) async {
+  const maxAttempts = 3;
+  for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      final response = await request();
+      if (attempt < maxAttempts &&
+          (response.statusCode == 502 ||
+              response.statusCode == 503 ||
+              response.statusCode == 504)) {
+        await Future.delayed(Duration(seconds: attempt * 3));
+        continue;
+      }
+      return response;
+    } on SocketException {
+      if (attempt == maxAttempts) rethrow;
+      await Future.delayed(Duration(seconds: attempt * 3));
+    } on TimeoutException {
+      if (attempt == maxAttempts) rethrow;
+      await Future.delayed(Duration(seconds: attempt * 3));
+    } on HttpException {
+      if (attempt == maxAttempts) rethrow;
+      await Future.delayed(Duration(seconds: attempt * 3));
+    }
+  }
+  throw Exception('Server request failed after retries');
+}
+
 
 @pragma('vm:entry-point')
 Future<void> firebaseBackgroundHandler(RemoteMessage message) async {
@@ -123,7 +155,7 @@ class _AppGateState extends State<AppGate> {
               Uri.parse('$apiUrl/api/users/me'),
               headers: {'Authorization': 'Bearer $token'},
             )
-            .timeout(const Duration(seconds: 10));
+            .timeout(const Duration(seconds: 60));
 
         loggedIn = response.statusCode == 200;
       } catch (_) {
@@ -153,7 +185,7 @@ class _AppGateState extends State<AppGate> {
           },
           body: jsonEncode({'fcm_token': fcmToken}),
         )
-        .timeout(const Duration(seconds: 15));
+        .timeout(const Duration(seconds: 60));
 
     if (response.statusCode == 200) {
       await storage.write(key: 'fcm_token', value: fcmToken);
@@ -211,7 +243,7 @@ class _AppGateState extends State<AppGate> {
               },
               body: jsonEncode({'fcm_token': fcmToken}),
             )
-            .timeout(const Duration(seconds: 10));
+            .timeout(const Duration(seconds: 60));
       } catch (_) {
         // Continue logout even if device deactivation fails.
       }
@@ -289,11 +321,13 @@ class _LoginPageState extends State<LoginPage> {
         payload['mobile_number'] = mobile;
         if (email.isNotEmpty) payload['email'] = email;
       }
-      final response = await http.post(
-        Uri.parse('$apiUrl$endpoint'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode(payload),
-      ).timeout(const Duration(seconds: 20));
+      final response = await requestWithRetry(
+        () => http.post(
+          Uri.parse('$apiUrl$endpoint'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(payload),
+        ).timeout(const Duration(seconds: 60)),
+      );
       final data = jsonDecode(response.body);
       final token = data is Map ? data['access_token']?.toString() : null;
       if (response.statusCode >= 200 && response.statusCode < 300 && token != null && token.isNotEmpty) {
@@ -324,7 +358,7 @@ class _LoginPageState extends State<LoginPage> {
         Uri.parse('$apiUrl/api/devices/register'),
         headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer $jwt'},
         body: jsonEncode({'fcm_token': fcmToken}),
-      ).timeout(const Duration(seconds: 15));
+      ).timeout(const Duration(seconds: 60));
       if (response.statusCode == 200) await storage.write(key: 'fcm_token', value: fcmToken);
     } catch (_) {
       // Authentication remains successful if notification registration fails.
@@ -476,7 +510,7 @@ class _HomePageState extends State<HomePage> {
     try {
       final response = await http
           .get(Uri.parse('$apiUrl/api/theatres/'))
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 60));
 
       final data = jsonDecode(response.body);
 
@@ -516,7 +550,7 @@ class _HomePageState extends State<HomePage> {
     try {
       final response = await http
           .get(Uri.parse('$apiUrl/api/users/me'), headers: await authHeaders())
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 60));
 
       if (response.statusCode == 401) {
         await widget.onLogout();
@@ -540,7 +574,7 @@ class _HomePageState extends State<HomePage> {
     try {
       final response = await http
           .get(Uri.parse('$apiUrl/api/shows/'))
-          .timeout(const Duration(seconds: 20));
+          .timeout(const Duration(seconds: 60));
 
       final data = jsonDecode(response.body);
 
@@ -575,7 +609,7 @@ class _HomePageState extends State<HomePage> {
       final uri = Uri.parse('$apiUrl/api/subscriptions/')
           .replace(queryParameters: {'mobile_number': mobileNumber});
 
-      final response = await http.get(uri).timeout(const Duration(seconds: 15));
+      final response = await http.get(uri).timeout(const Duration(seconds: 60));
 
       final data = jsonDecode(response.body);
 
@@ -602,7 +636,7 @@ class _HomePageState extends State<HomePage> {
             Uri.parse('$apiUrl/api/notifications/?limit=50'),
             headers: await authHeaders(),
           )
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 60));
 
       if (response.statusCode == 401) {
         await widget.onLogout();
@@ -645,7 +679,7 @@ class _HomePageState extends State<HomePage> {
               'show_id': show['id'],
             }),
           )
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 60));
 
       final data = jsonDecode(response.body);
 
@@ -670,7 +704,7 @@ class _HomePageState extends State<HomePage> {
 
       final response = await http
           .delete(uri)
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 60));
 
       final data = jsonDecode(response.body);
 
