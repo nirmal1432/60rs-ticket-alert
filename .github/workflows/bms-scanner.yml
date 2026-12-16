@@ -3,7 +3,7 @@ name: BookMyShow Scanner
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 * * * *"
+    - cron: "*/5 * * * *"
 
 permissions:
   contents: read
@@ -44,6 +44,7 @@ jobs:
       - name: Install Playwright Chromium
         run: |
           python -m playwright install --with-deps chromium
+
       - name: Verify database connection identity
         run: |
           python - <<'PY'
@@ -62,6 +63,7 @@ jobs:
           print("GitHub Actions database:", database)
           print("GitHub Actions database port:", port)
           PY
+
       - name: Prepare Firebase credentials
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
