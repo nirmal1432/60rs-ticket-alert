@@ -634,7 +634,7 @@ async def discover_and_harvest_all_dates(browser, base_url, theatre_name, cycle_
             )
 
         if index < len(all_date_jobs):
-            await asyncio.sleep(1)
+            await asyncio.sleep(5)
 
     print(
         f"📊 {theatre_name}: {len(all_harvested_shows)} showtimes collected | "
@@ -781,6 +781,18 @@ async def main():
     # New database-backed scanner does not depend on legacy CSV logs.
     cycle = 1
 
+    requested_cinema = os.getenv("SCAN_CINEMA", "").strip()
+    if requested_cinema:
+        if requested_cinema not in URLS:
+            raise SystemExit(
+                f"Unknown SCAN_CINEMA={requested_cinema!r}. "
+                f"Valid values: {', '.join(URLS)}"
+            )
+        cinemas_to_scan = {requested_cinema: URLS[requested_cinema]}
+    else:
+        cinemas_to_scan = URLS
+
+    print(f"🎯 Selected cinemas: {', '.join(cinemas_to_scan)}")
     print(f"⚙️ Script Engine Started (Playwright Async). Next Cycle: {cycle}")
     print(f"🖥️ Browser Execution Mode: {'Headless (Hidden/Background)' if headless_mode else 'Headed (Visual GUI Enabled)'}")
 
@@ -793,7 +805,7 @@ async def main():
             while True:
                 print(f"\n=================== 🚀 STARTING CYCLE #{cycle} ===================")
 
-                for theatre_name, base_url in URLS.items():
+                for theatre_name, base_url in cinemas_to_scan.items():
                     all_shows, scan_complete = await discover_and_harvest_all_dates(
                         browser, base_url, theatre_name, cycle
                     )
