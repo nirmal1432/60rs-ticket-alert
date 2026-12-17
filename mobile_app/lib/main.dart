@@ -594,34 +594,35 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> loadSubscriptions() async {
-    if (mobileNumber.isEmpty) {
-      await loadProfile();
-    }
-
-    if (mobileNumber.isEmpty) {
-      if (mounted) setState(() => loadingSubscriptions = false);
-      return;
-    }
-
     if (mounted) setState(() => loadingSubscriptions = true);
 
     try {
-      final uri = Uri.parse('$apiUrl/api/subscriptions/')
-          .replace(queryParameters: {'mobile_number': mobileNumber});
+      // Subscriptions are scoped to the authenticated user by the API.
+      // Do not rely on mobile_number query parameters for ownership.
+      final response = await requestWithRetry(
+        () => http
+            .get(
+              Uri.parse('$apiUrl/api/subscriptions/'),
+              headers: await authHeaders(),
+            )
+            .timeout(const Duration(seconds: 60)),
+      );
 
-      final response = await http.get(uri).timeout(const Duration(seconds: 60));
+      if (response.statusCode == 401) {
+        await widget.onLogout();
+        return;
+      }
 
       final data = jsonDecode(response.body);
-
       if (response.statusCode == 200 && mounted) {
         setState(() {
           subscriptions = data['subscriptions'] is List
-              ? data['subscriptions']
-              : [];
+              ? List<dynamic>.from(data['subscriptions'])
+              : <dynamic>[];
         });
       }
     } catch (_) {
-      // Refresh can be retried from the screen.
+      // Keep the current list if a temporary refresh fails.
     } finally {
       if (mounted) setState(() => loadingSubscriptions = false);
     }
@@ -660,34 +661,34 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> subscribe(Map show) async {
-    if (mobileNumber.isEmpty) {
-      await loadProfile();
-    }
-
-    if (mobileNumber.isEmpty) {
-      showMessage('Unable to identify your account. Please login again.');
+    final showId = show['id']?.toString();
+    if (showId == null || showId.isEmpty) {
+      showMessage('Invalid show. Please refresh and try again.');
       return;
     }
 
     try {
-      final response = await http
-          .post(
-            Uri.parse('$apiUrl/api/subscriptions/'),
-            headers: await authHeaders(),
-            body: jsonEncode({
-              'mobile_number': mobileNumber,
-              'show_id': show['id'],
-            }),
-          )
-          .timeout(const Duration(seconds: 60));
+      final response = await requestWithRetry(
+        () => http
+            .post(
+              Uri.parse('$apiUrl/api/subscriptions/'),
+              headers: await authHeaders(),
+              body: jsonEncode({'show_id': showId}),
+            )
+            .timeout(const Duration(seconds: 60)),
+      );
 
       final data = jsonDecode(response.body);
-
-      if (response.statusCode == 200 && data['success'] == true) {
-        showMessage('Show added to My Alerts');
+      if (response.statusCode == 200 && data is Map && data['success'] == true) {
+        // Refresh the server-backed list before showing the success state.
         await loadSubscriptions();
+        showMessage('Show added to My Alerts');
       } else {
-        showMessage(data['detail']?.toString() ?? 'Subscription failed');
+        showMessage(
+          data is Map
+              ? (data['detail']?.toString() ?? 'Subscription failed')
+              : 'Subscription failed',
+        );
       }
     } catch (_) {
       showMessage('Could not connect to server.');
@@ -696,23 +697,30 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> unsubscribe(Map item) async {
     final id = item['subscription_id']?.toString();
-    if (id == null || mobileNumber.isEmpty) return;
+    if (id == null || id.isEmpty) return;
 
     try {
-      final uri = Uri.parse('$apiUrl/api/subscriptions/$id')
-          .replace(queryParameters: {'mobile_number': mobileNumber});
-
-      final response = await http
-          .delete(uri)
-          .timeout(const Duration(seconds: 60));
+      final response = await requestWithRetry(
+        () => http
+            .delete(
+              Uri.parse('$apiUrl/api/subscriptions/$id'),
+              headers: authHeadersSyncPlaceholder,
+            )
+            .timeout(const Duration(seconds: 60)),
+      );
 
       final data = jsonDecode(response.body);
-
-      if (response.statusCode == 200) {
-        showMessage('Alert subscription removed');
+      if (response.statusCode == 401) {
+        await widget.onLogout();
+      } else if (response.statusCode == 200) {
         await loadSubscriptions();
+        showMessage('Alert subscription removed');
       } else {
-        showMessage(data['detail']?.toString() ?? 'Unable to unsubscribe');
+        showMessage(
+          data is Map
+              ? (data['detail']?.toString() ?? 'Unable to unsubscribe')
+              : 'Unable to unsubscribe',
+        );
       }
     } catch (_) {
       showMessage('Could not connect to server.');
