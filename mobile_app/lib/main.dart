@@ -597,13 +597,13 @@ class _HomePageState extends State<HomePage> {
     if (mounted) setState(() => loadingSubscriptions = true);
 
     try {
-      // Subscriptions are scoped to the authenticated user by the API.
-      // Do not rely on mobile_number query parameters for ownership.
+      // The API identifies the account from the bearer token.
+      final headers = await authHeaders();
       final response = await requestWithRetry(
         () => http
             .get(
               Uri.parse('$apiUrl/api/subscriptions/'),
-              headers: await authHeaders(),
+              headers: headers,
             )
             .timeout(const Duration(seconds: 60)),
       );
@@ -668,19 +668,24 @@ class _HomePageState extends State<HomePage> {
     }
 
     try {
+      final headers = await authHeaders();
       final response = await requestWithRetry(
         () => http
             .post(
               Uri.parse('$apiUrl/api/subscriptions/'),
-              headers: await authHeaders(),
+              headers: headers,
               body: jsonEncode({'show_id': showId}),
             )
             .timeout(const Duration(seconds: 60)),
       );
 
       final data = jsonDecode(response.body);
-      if (response.statusCode == 200 && data is Map && data['success'] == true) {
-        // Refresh the server-backed list before showing the success state.
+      if (response.statusCode == 401) {
+        await widget.onLogout();
+      } else if (response.statusCode == 200 &&
+          data is Map &&
+          data['success'] == true) {
+        // Reload the authenticated server list so the button state changes too.
         await loadSubscriptions();
         showMessage('Show added to My Alerts');
       } else {
@@ -700,11 +705,12 @@ class _HomePageState extends State<HomePage> {
     if (id == null || id.isEmpty) return;
 
     try {
+      final headers = await authHeaders();
       final response = await requestWithRetry(
         () => http
             .delete(
               Uri.parse('$apiUrl/api/subscriptions/$id'),
-              headers: authHeadersSyncPlaceholder,
+              headers: headers,
             )
             .timeout(const Duration(seconds: 60)),
       );
