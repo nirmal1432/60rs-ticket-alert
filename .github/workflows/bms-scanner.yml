@@ -1,11 +1,10 @@
 name: BookMyShow Scanner
 
-# Schedule registration refresh; scanner settings remain unchanged.
+# Manual single-cinema test while validating BookMyShow access from GitHub Actions.
+# Re-enable the schedule only after a successful scan is confirmed.
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "*/5 * * * *"
 
 permissions:
   contents: read
@@ -23,6 +22,7 @@ jobs:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       FIREBASE_CREDENTIALS_PATH: ${{ github.workspace }}/secrets/firebase-service-account.json
       HEADLESS: "true"
+      SCAN_CINEMA: "PVR Grand Mall Velachery"
       PYTHONUNBUFFERED: "1"
 
     steps:
