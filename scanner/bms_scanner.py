@@ -509,6 +509,23 @@ async def discover_and_harvest_all_dates(browser, base_url, theatre_name, cycle_
             raise RuntimeError("No HTTP response during date discovery")
 
         if response.status >= 400:
+            headers = await response.all_headers()
+            try:
+                page_title = await discovery_page.title()
+            except Exception:
+                page_title = "unavailable"
+            try:
+                body_preview = (await discovery_page.locator("body").inner_text(timeout=3000))[:400]
+            except Exception:
+                body_preview = "unavailable"
+            print(
+                "🚧 BMS response diagnostics | "
+                f"status={response.status} | url={response.url} | "
+                f"server={headers.get('server', 'n/a')} | "
+                f"cf-ray={headers.get('cf-ray', 'n/a')} | "
+                f"content-type={headers.get('content-type', 'n/a')} | "
+                f"title={page_title!r} | body={body_preview!r}"
+            )
             raise RuntimeError(f"HTTP error during discovery: {response.status}")
 
         await wait_for_page_ready(discovery_page)
