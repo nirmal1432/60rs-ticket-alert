@@ -440,7 +440,6 @@ async def harvest_date_task(browser, date_job, cycle_no):
     try:
         context = await browser.new_context(
             no_viewport=True,
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
             locale="en-IN",
             timezone_id="Asia/Kolkata",
             extra_http_headers={"Accept-Language": "en-IN,en;q=0.9"}
@@ -496,7 +495,6 @@ async def discover_and_harvest_all_dates(browser, base_url, theatre_name, cycle_
     try:
         discovery_context = await browser.new_context(
             no_viewport=True,
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
             locale="en-IN",
             timezone_id="Asia/Kolkata",
             extra_http_headers={"Accept-Language": "en-IN,en;q=0.9"}
@@ -666,8 +664,7 @@ async def process_single_show_worker(worker_id, browser, show_queue):
             try:
                 context = await browser.new_context(
                     no_viewport=True,
-                    user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-                    locale="en-IN",
+                            locale="en-IN",
                     timezone_id="Asia/Kolkata",
                     extra_http_headers={"Accept-Language": "en-IN,en;q=0.9"}
                 )
