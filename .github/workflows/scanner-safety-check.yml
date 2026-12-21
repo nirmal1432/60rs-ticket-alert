@@ -1,0 +1,48 @@
+name: Scanner Safety Checks
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "scanner/**"
+      - "backend/app/database.py"
+      - ".github/workflows/scanner-safety-check.yml"
+  pull_request:
+    paths:
+      - "scanner/**"
+      - "backend/app/database.py"
+      - ".github/workflows/scanner-safety-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+
+      - name: Compile scanner and backend modules
+        run: python -m compileall -q scanner backend
+
+      - name: Validate show date and time parsing
+        run: |
+          python - <<'PY'
+          from datetime import date, time
+          from scanner.show_discovery import parse_show_date, parse_show_time
+
+          assert parse_show_date("20261221") == date(2026, 12, 21)
+          assert parse_show_time("09:30 PM") == time(21, 30)
+          assert parse_show_time("21:30") == time(21, 30)
+          print("Scanner parsing checks passed.")
+          PY
