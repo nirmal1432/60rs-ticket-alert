@@ -42,6 +42,16 @@ def sync_discovered_shows(
     saved_records = []
     seen_show_ids = set()
 
+    # Reconciliation must be limited to dates that were actually scanned.
+    # Never deactivate shows outside the successful scan window.
+    scanned_dates = sorted({
+        parse_show_date(show["date_id"])
+        for show in shows
+        if show.get("date_id")
+    })
+    if not scanned_dates:
+        raise ValueError("Refusing database sync without verified scanned dates")
+
     with get_connection() as connection:
         with connection.cursor() as cursor:
 
@@ -250,10 +260,10 @@ def sync_discovered_shows(
                 SET is_active = FALSE,
                     updated_at = NOW()
                 WHERE theatre_id = %s
-                  AND show_date >= CURRENT_DATE
+                  AND show_date = ANY(%s::date[])
                   AND NOT (id = ANY(%s::uuid[]))
                 """,
-                (theatre_id, list(seen_show_ids))
+                (theatre_id, scanned_dates, list(seen_show_ids))
             )
 
     if return_records:
